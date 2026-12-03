@@ -143,9 +143,13 @@ Host iphone
     ProxyCommand inetcat 22
 ```
 
-If you have multiple devices, put the device UDID in the alias's `ProxyCommand`
-(`inetcat -u DEVICE_UDID 22`) and also pass `--udid` / `-u` so the
-libimobiledevice commands select the same device.
+If you have multiple USB devices, pass `--udid` / `-u`. Dumpster applies that
+UDID to an `inetcat` SSH proxy as well as the libimobiledevice commands, so
+SSH and SCP reach the selected device. For example:
+
+```sh
+dumpster --host iphone --udid DEVICE_UDID com.example.app
+```
 
 For a network connection, configure `HostName` and `Port` for the device and omit
 `ProxyCommand`. Verify that `ssh iphone` works with key authentication, then pass

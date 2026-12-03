@@ -80,6 +80,7 @@ class Device:
         if not posixpath.isabs(remote_bin_dir):
             raise ValueError(f"{REMOTE_BIN_DIR_ENV} must be an absolute path")
         self.remote_bin_dir = posixpath.normpath(remote_bin_dir)
+        self._usb_ssh_options: list[str] | None = None
 
     def _require_host(self) -> str:
         if not self.host:
@@ -96,11 +97,40 @@ class Device:
     def tool_path(self, name: str) -> str:
         return posixpath.join(self.remote_bin_dir, name)
 
+    def _ssh_options(self) -> list[str]:
+        if not self.udid:
+            return []
+        if self._usb_ssh_options is not None:
+            return self._usb_ssh_options
+
+        host = self._require_host()
+        config = subprocess.check_output(["ssh", "-G", host], text=True)
+        options: list[str] = []
+        for line in config.splitlines():
+            key, _, value = line.partition(" ")
+            if key.lower() != "proxycommand":
+                continue
+            command = shlex.split(value)
+            if not command or posixpath.basename(command[0]) != "inetcat":
+                break
+            if "-u" in command:
+                index = command.index("-u")
+                if index + 1 >= len(command):
+                    raise ValueError("inetcat ProxyCommand has no UDID after -u")
+                command[index + 1] = self.udid
+            else:
+                command[1:1] = ["-u", self.udid]
+            options = ["-o", f"ProxyCommand={shlex.join(command)}"]
+            break
+
+        self._usb_ssh_options = options
+        return options
+
     def ssh(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
         host = self._require_host()
         remote_cmd = shlex.join(args)
         return _run_transport(
-            ["ssh", host, remote_cmd],
+            ["ssh", *self._ssh_options(), host, remote_cmd],
             check=check,
             remote_cmd=remote_cmd,
         )
@@ -110,14 +140,14 @@ class Device:
         # SFTP mode (default since OpenSSH 9): the legacy SCP protocol (-O)
         # can't handle paths with spaces with modern clients
         _run_transport(
-            ["scp", f"{host}:{remote}", local],
+            ["scp", *self._ssh_options(), f"{host}:{remote}", local],
             check=True,
         )
 
     def push(self, *local: str, remote: str) -> None:
         host = self._require_host()
         _run_transport(
-            ["scp", *local, f"{host}:{remote}"],
+            ["scp", *self._ssh_options(), *local, f"{host}:{remote}"],
             check=True,
         )
 
